@@ -8,7 +8,6 @@ const FormPreview = ({ onBack }) => {
   const [history, setHistory] = useState([]);
   const [formValues, setFormValues] = useState({});
 
-  // Start with the first section
   useEffect(() => {
     const startNode = nodes.find(n => n.type === 'section') || nodes[0];
     if (startNode) {
@@ -18,7 +17,6 @@ const FormPreview = ({ onBack }) => {
 
   const currentNode = useMemo(() => nodes.find(n => n.id === currentNodeId), [nodes, currentNodeId]);
 
-  // Find all sequential nodes connected to this node's bottom
   const getSequentialChain = (startId) => {
     const chain = [];
     let currentId = startId;
@@ -29,8 +27,6 @@ const FormPreview = ({ onBack }) => {
 
       const nextNode = nodes.find(n => n.id === edge.target);
       if (!nextNode || nextNode.type === 'section') break;
-
-      // If we find a question, check if it's already in the chain to avoid infinite loops
       if (chain.find(n => n.id === nextNode.id)) break;
 
       chain.push(nextNode);
@@ -40,8 +36,7 @@ const FormPreview = ({ onBack }) => {
   };
 
   const sequentialChain = useMemo(() => {
-    if (!currentNode) return [];
-    if (currentNode.type === 'section') return [];
+    if (!currentNode || currentNode.type === 'section') return [];
     return getSequentialChain(currentNodeId);
   }, [currentNode, edges, nodes, currentNodeId]);
 
@@ -100,25 +95,99 @@ const FormPreview = ({ onBack }) => {
   if (!currentNode) {
     return (
       <div className="flex flex-col items-center justify-center h-full p-8 text-center">
-        <p className="text-gray-500 mb-4">Nincs megjeleníthető tartalom. Adjon hozzá szekciókat és kérdéseket a szerkesztőben!</p>
-        <button onClick={onBack} className="text-indigo-600 font-bold">Vissza a szerkesztőhöz</button>
+        <p className="text-gray-500 mb-4">Nincs megjeleníthető tartalom.</p>
+        <button onClick={onBack} className="text-indigo-600 font-bold">Vissza</button>
       </div>
     );
   }
 
-  const lastInChain = sequentialChain.length > 0 ? sequentialChain[sequentialChain.length - 1] : currentNode;
+  // Traversal logic to include conditional results in the same view if they are connected
+  const renderChain = () => {
+    const items = [];
+
+    // Add current node
+    items.push(currentNode);
+
+    // If current node is a question, check its conditionals and its sequence
+    if (currentNode.type === 'question') {
+      // 1. Check if conditional is met
+      let conditionalNodeId = null;
+      if (currentNode.data.questionType === 'yesno') {
+        const choice = formValues[currentNode.id];
+        if (choice) {
+          const handleId = choice === 'yes' ? 'cond-true' : 'cond-false';
+          conditionalNodeId = edges.find(e => e.source === currentNode.id && e.sourceHandle === handleId)?.target;
+        }
+      } else if (currentNode.data.questionType === 'numeric') {
+        const val = formValues[currentNode.id];
+        if (val !== undefined && val !== '') {
+          const isAbove = Number(val) >= (currentNode.data.threshold || 0);
+          const handleId = isAbove ? 'cond-true' : 'cond-false';
+          conditionalNodeId = edges.find(e => e.source === currentNode.id && e.sourceHandle === handleId)?.target;
+        }
+      }
+
+      const conditionalNode = nodes.find(n => n.id === conditionalNodeId);
+      if (conditionalNode && conditionalNode.type === 'question') {
+        items.push(conditionalNode);
+      }
+
+      // 2. Check sequential
+      const sequentialNodeId = edges.find(e => e.source === currentNode.id && e.sourceHandle === 'seq')?.target;
+      const sequentialNode = nodes.find(n => n.id === sequentialNodeId);
+      if (sequentialNode && sequentialNode.type === 'question') {
+        items.push(sequentialNode);
+      }
+    }
+
+    return items;
+  };
+
+  // Simplified view for the requirements:
+  // If A has conditional C and sequential B:
+  // Show A.
+  // If A is answered -> Show C (if condition met) AND B.
+
+  const activeItems = useMemo(() => {
+    if (!currentNode) return [];
+    if (currentNode.type === 'section') return [currentNode];
+
+    const items = [{ node: currentNode, isActive: true }];
+
+    // Check sequential
+    const seqEdge = edges.find(e => e.source === currentNode.id && e.sourceHandle === 'seq');
+    const seqNode = nodes.find(n => n.id === seqEdge?.target);
+
+    // Check conditional
+    let condNodeId = null;
+    const val = formValues[currentNode.id];
+    if (currentNode.data.questionType === 'yesno' && val) {
+      condNodeId = edges.find(e => e.source === currentNode.id && e.sourceHandle === (val === 'yes' ? 'cond-true' : 'cond-false'))?.target;
+    } else if (currentNode.data.questionType === 'numeric' && val !== undefined && val !== '') {
+      const isAbove = Number(val) >= (currentNode.data.threshold || 0);
+      condNodeId = edges.find(e => e.source === currentNode.id && e.sourceHandle === (isAbove ? 'cond-true' : 'cond-false'))?.target;
+    }
+    const condNode = nodes.find(n => n.id === condNodeId);
+
+    if (condNode && condNode.type === 'question') {
+       items.push({ node: condNode, isConditional: true, isLast: !edges.some(e => e.source === condNode.id) });
+    }
+
+    if (seqNode && seqNode.type === 'question') {
+       items.push({ node: seqNode, isSequential: true, isLast: !edges.some(e => e.source === seqNode.id) });
+    }
+
+    return items;
+  }, [currentNode, edges, nodes, formValues]);
 
   return (
     <div className="w-full h-full bg-gray-50 overflow-y-auto px-4 py-8 md:py-12">
       <div className="max-w-2xl mx-auto">
         <div className="mb-8 flex items-center justify-between">
-          <button onClick={handleBack} className="flex items-center gap-2 text-gray-500 hover:text-gray-800 font-medium transition-colors">
+          <button onClick={handleBack} className="flex items-center gap-2 text-gray-500 hover:text-gray-800 font-medium">
             <ArrowLeft size={18} /> Vissza
           </button>
-          <div className="text-xs font-bold text-gray-400 uppercase tracking-widest">
-             {currentNode.type === 'section' ? 'Szekció kezdete' : 'Kérdések'}
-          </div>
-          <button onClick={resetForm} className="text-gray-300 hover:text-red-500 transition-colors" title="Újraindítás">
+          <button onClick={resetForm} className="text-gray-300 hover:text-red-500 transition-colors">
             <RotateCcw size={18} />
           </button>
         </div>
@@ -126,42 +195,26 @@ const FormPreview = ({ onBack }) => {
         <div className="space-y-6">
           {currentNode.type === 'section' ? (
             <div className="bg-white rounded-3xl shadow-xl p-10 border border-gray-100 text-center">
-              <div className="w-16 h-16 bg-indigo-50 text-indigo-600 rounded-2xl flex items-center justify-center mx-auto mb-6">
-                <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><line x1="3" x2="21" y1="9" y2="9"/><line x1="9" x2="9" y1="21" y2="9"/></svg>
-              </div>
               <h2 className="text-3xl font-extrabold text-gray-900 mb-4">{currentNode.data.label}</h2>
-              <p className="text-gray-500 mb-8">Készen áll az űrlap kitöltésére? Kattintson a gombra a kezdéshez.</p>
               <button
                 onClick={() => handleNext(null, currentNodeId)}
-                className="w-full md:w-auto px-12 py-4 bg-indigo-600 text-white rounded-2xl font-bold text-lg hover:bg-indigo-700 shadow-lg shadow-indigo-100 transition-all flex items-center justify-center gap-3 mx-auto"
+                className="mt-8 px-12 py-4 bg-indigo-600 text-white rounded-2xl font-bold text-lg flex items-center justify-center gap-3 mx-auto"
               >
                 Kezdés <ArrowRight size={20} />
               </button>
             </div>
           ) : (
-            <>
-              <div className="bg-white rounded-3xl shadow-xl p-8 border border-gray-100">
+            activeItems.map((item, index) => (
+              <div key={item.node.id} className="bg-white rounded-3xl shadow-xl p-8 border border-gray-100 animate-in fade-in slide-in-from-bottom-4 duration-300">
                 <QuestionItem
-                  node={currentNode}
-                  value={formValues[currentNode.id]}
-                  onChange={(val) => updateValue(currentNode.id, val)}
-                  isLast={sequentialChain.length === 0}
-                  onNext={(choice) => handleNext(choice, currentNode.id)}
+                  node={item.node}
+                  value={formValues[item.node.id]}
+                  onChange={(val) => updateValue(item.node.id, val)}
+                  isLast={index === activeItems.length - 1}
+                  onNext={(choice) => handleNext(choice, item.node.id)}
                 />
               </div>
-
-              {sequentialChain.map((node, index) => (
-                <div key={node.id} className="bg-white rounded-3xl shadow-xl p-8 border border-gray-100">
-                  <QuestionItem
-                    node={node}
-                    value={formValues[node.id]}
-                    onChange={(val) => updateValue(node.id, val)}
-                    isLast={index === sequentialChain.length - 1}
-                    onNext={(choice) => handleNext(choice, node.id)}
-                  />
-                </div>
-              ))}
-            </>
+            ))
           )}
         </div>
       </div>
@@ -176,11 +229,11 @@ const QuestionItem = ({ node, value, onChange, isLast, onNext }) => {
         Kérdés
       </span>
       <h2 className="text-2xl font-extrabold text-gray-900 mb-8 leading-tight">
-        {node.data.questionText || 'Üres kérdés?'}
+        {node.data.questionText || '...'}
       </h2>
 
       {node.data.questionType === 'yesno' ? (
-        <div className={`grid ${isLast ? 'grid-cols-2' : 'grid-cols-1 md:grid-cols-2'} gap-4`}>
+        <div className="grid grid-cols-2 gap-4">
           <button
             onClick={() => {
               onChange('no');
@@ -207,13 +260,13 @@ const QuestionItem = ({ node, value, onChange, isLast, onNext }) => {
             value={value || ''}
             onChange={(e) => onChange(e.target.value)}
             className="w-full p-4 bg-gray-50 border-none rounded-2xl text-xl font-bold focus:ring-4 focus:ring-purple-50 outline-none transition-all"
-            placeholder="Adja meg az értéket..."
+            placeholder="Érték..."
           />
           {isLast && (
             <button
               disabled={!value}
               onClick={() => onNext()}
-              className="w-full py-4 bg-indigo-600 text-white rounded-2xl font-bold text-lg hover:bg-indigo-700 disabled:opacity-50 shadow-lg shadow-indigo-100 transition-all flex items-center justify-center gap-2"
+              className="w-full py-4 bg-indigo-600 text-white rounded-2xl font-bold text-lg hover:bg-indigo-700 disabled:opacity-50 transition-all flex items-center justify-center gap-2"
             >
               Folytatás <ArrowRight size={20} />
             </button>

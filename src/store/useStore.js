@@ -37,13 +37,24 @@ const useStore = create((set, get) => ({
       position,
       data: {
         label: type === 'section' ? 'Új Szekció' : 'Új Kérdés',
-        questionType: 'yesno', // 'yesno' or 'numeric'
+        questionType: 'yesno',
         threshold: 0,
         questionText: '',
       },
     };
     set({
       nodes: [...get().nodes, newNode],
+    });
+  },
+  deleteNode: (nodeId) => {
+    set({
+      nodes: get().nodes.filter((node) => node.id !== nodeId),
+      edges: get().edges.filter((edge) => edge.source !== nodeId && edge.target !== nodeId),
+    });
+  },
+  deleteEdge: (edgeId) => {
+    set({
+      edges: get().edges.filter((edge) => edge.id !== edgeId),
     });
   },
   updateNodeData: (nodeId, newData) => {
